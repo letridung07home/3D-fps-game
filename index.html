@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#04090f" />
+    <meta name="description" content="VOIDLINE — a wave-based sci-fi arena FPS. Hold Sector 07 against the swarm and destroy Warden Prime." />
+    <title>VOIDLINE — Reactor Yard FPS</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23040a12'/%3E%3Cpath d='M12 46V18h9l12 17V18h9v28h-9L21 29v17z' fill='%2374fff5'/%3E%3Ccircle cx='48' cy='22' r='4' fill='%23ffb45c'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="gl" aria-label="VOIDLINE game view"></canvas>
+    <div id="fx-vignette"></div>
+    <div id="fx-scan"></div>
+    <div id="fx-damage"></div>
+    <div id="fx-flash"></div>
+    <div id="enemy-layer"></div>
+
+    <!-- ============================== HUD ============================== -->
+    <div id="hud" class="hidden" aria-hidden="true">
+      <div class="hud-tl">
+        <div class="chip wave-chip">
+          <span class="chip-k">WAVE</span>
+          <span class="chip-v" id="hud-wave">01</span>
+          <span class="chip-t">/ 05</span>
+        </div>
+        <div class="chip hostile-chip">
+          <i class="dot"></i>
+          <span class="chip-k">HOSTILES</span>
+          <span class="chip-v" id="hud-hostiles">00</span>
+        </div>
+      </div>
+
+      <div id="boss-bar" class="boss-bar hidden">
+        <div class="boss-head">
+          <span class="boss-name">WARDEN PRIME</span>
+          <span class="boss-state" id="boss-state">PHASE 01 // ONLINE</span>
+        </div>
+        <div class="boss-track">
+          <div id="boss-fill" class="boss-fill"></div>
+          <i class="boss-notch n1"></i>
+          <i class="boss-notch n2"></i>
+        </div>
+      </div>
+
+      <div id="hud-announce" class="announce">
+        <div class="ann-line"></div>
+        <div class="ann-kicker" id="ann-kicker"></div>
+        <div class="ann-title" id="ann-title"></div>
+        <div class="ann-sub" id="ann-sub"></div>
+        <div class="ann-line"></div>
+      </div>
+
+      <div class="hud-tr">
+        <div class="score-panel">
+          <div class="score-row">
+            <span class="lbl">SCORE</span>
+            <span class="score-val" id="hud-score">000000</span>
+          </div>
+          <div class="stat-row">
+            <span class="lbl">CHAIN</span>
+            <span class="chain-val" id="hud-chain">x1.00</span>
+            <span class="chain-bar"><i id="chain-timer"></i></span>
+          </div>
+          <div class="stat-row">
+            <span class="lbl">KILLS</span>
+            <span class="stat-val" id="hud-kills">00</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-bl">
+        <div class="radar-wrap">
+          <canvas id="radar" width="180" height="180"></canvas>
+          <div class="radar-label">SECTOR SCAN // 21M</div>
+        </div>
+        <div class="vitals-card" id="vitals-card">
+          <div class="vital-row shield-row" id="shield-row">
+            <div class="vital-head">
+              <span class="vital-name">SHIELD</span>
+              <span class="vital-val" id="hud-shield-val">050</span>
+            </div>
+            <div class="bar-track shield-track"><div class="bar-fill" id="hud-shield-bar" style="width:100%"></div></div>
+          </div>
+          <div class="vital-row health-row">
+            <div class="vital-head">
+              <span class="vital-name">INTEGRITY</span>
+              <span class="vital-val big" id="hud-health-val">100</span>
+            </div>
+            <div class="bar-track health-track"><div class="bar-fill" id="hud-health-bar" style="width:100%"></div></div>
+            <div class="vital-foot">
+              <span class="vital-name small">STATUS</span>
+              <span class="status" id="hud-health-status">STABLE</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-br">
+        <div class="weapon-slots">
+          <div class="slot active" id="slot-rifle">
+            <span class="slot-key">1</span>
+            <span class="slot-name">VK-9 RIFLE</span>
+            <span class="slot-ammo" id="slot-rifle-ammo">192</span>
+          </div>
+          <div class="slot" id="slot-shotgun">
+            <span class="slot-key">2</span>
+            <span class="slot-name">M12 BREACHER</span>
+            <span class="slot-ammo" id="slot-shotgun-ammo">36</span>
+          </div>
+        </div>
+        <div class="ammo-card" id="ammo-card">
+          <div class="ammo-head">
+            <span class="ammo-tag" id="hud-weapon-tag">ASSAULT RIFLE</span>
+            <span class="ammo-name" id="hud-weapon-name">VK-9 PULSE RIFLE</span>
+          </div>
+          <div class="ammo-main">
+            <span class="ammo-mag" id="hud-ammo-mag">32</span>
+            <span class="ammo-reserve" id="hud-ammo-reserve">/ 160</span>
+          </div>
+          <div class="reload-track"><div class="reload-fill" id="hud-reload-fill"></div></div>
+          <div class="reload-text ready" id="hud-reload-text">READY</div>
+        </div>
+      </div>
+
+      <div id="crosshair" class="crosshair">
+        <i class="ch t"></i><i class="ch b"></i><i class="ch l"></i><i class="ch r"></i><i class="ch-dot"></i>
+      </div>
+      <div id="hitmarker" class="hitmarker"><i></i><i></i><i></i><i></i></div>
+      <div id="low-ammo" class="low-ammo">RELOAD [R]</div>
+      <div id="hud-toasts" class="toasts"></div>
+    </div>
+
+    <!-- ============================== LOADING ============================== -->
+    <div id="screen-loading" class="screen loading-screen">
+      <div class="load-box">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 96 96" width="72" height="72">
+            <polygon points="48,4 88,26 88,70 48,92 8,70 8,26" fill="none" stroke="rgba(125,255,244,0.55)" stroke-width="1.5" />
+            <polygon points="48,14 79,32 79,64 48,82 17,64 17,32" fill="rgba(125,255,244,0.06)" stroke="rgba(125,255,244,0.3)" stroke-width="1" />
+            <path d="M32 64V32h8l12 18V32h8v32h-8L40 46v18z" fill="#8ffff7" />
+            <circle cx="70" cy="30" r="3" fill="#ffb45c" />
+          </svg>
+        </div>
+        <div class="load-title">VOIDLINE</div>
+        <div class="load-sub">REACTOR YARD // SECTOR 07</div>
+        <div class="load-track"><div id="load-fill" class="load-fill"></div></div>
+        <div class="load-meta">
+          <span id="load-status">BOOTING SYSTEMS</span>
+          <span id="load-pct">000%</span>
+        </div>
+        <div class="load-foot">BLENDER-BUILT 3D ASSETS // THREE.JS RENDERER // WEBAUDIO SYNTH</div>
+      </div>
+    </div>
+
+    <!-- ============================== MENU ============================== -->
+    <div id="screen-menu" class="screen menu-screen hidden">
+      <div class="menu-shade"></div>
+      <div class="menu-content">
+        <header class="menu-head">
+          <div class="eyebrow"><span class="eyebrow-line"></span>SECTOR 07 // REACTOR YARD</div>
+          <h1 class="logo">VOID<span>LINE</span></h1>
+          <div class="logo-sub">TACTICAL ARENA PROTOCOL</div>
+          <p class="menu-blurb">Five waves. Two guns. One reactor core to hold. The yard is breached — push back the swarm and put Warden Prime in the scrap heap.</p>
+        </header>
+        <div class="menu-actions">
+          <button id="btn-deploy" class="btn btn-primary" type="button">
+            <span class="btn-label">DEPLOY</span>
+            <span class="btn-sub">ENTER THE YARD</span>
+            <span class="btn-key">ENTER</span>
+          </button>
+          <button id="btn-howto" class="btn btn-ghost" type="button">FIELD MANUAL</button>
+        </div>
+        <div class="manual-card" id="manual-card">
+          <div class="manual-title">FIELD MANUAL // CONTROLS</div>
+          <div class="manual-grid">
+            <div class="manual-item"><kbd>W A S D</kbd><span>Move</span></div>
+            <div class="manual-item"><kbd>MOUSE</kbd><span>Aim (or arrow keys)</span></div>
+            <div class="manual-item"><kbd>LMB</kbd><span>Fire</span></div>
+            <div class="manual-item"><kbd>RMB</kbd><span>Aim down sight</span></div>
+            <div class="manual-item"><kbd>R</kbd><span>Reload</span></div>
+            <div class="manual-item"><kbd>1 / 2 / Q</kbd><span>Switch weapon</span></div>
+            <div class="manual-item"><kbd>SHIFT</kbd><span>Sprint</span></div>
+            <div class="manual-item"><kbd>SPACE</kbd><span>Jump</span></div>
+            <div class="manual-item"><kbd>ESC / P</kbd><span>Pause</span></div>
+            <div class="manual-item"><kbd>M</kbd><span>Mute audio</span></div>
+          </div>
+          <div class="manual-tip"><b>INTEL:</b> Headshots and core shots deal bonus damage. Chain kills within 5 seconds to raise your score multiplier, up to x3.00. Collect med-gel and ammo cells dropped by hostiles.</div>
+        </div>
+        <div class="menu-stats">
+          <div class="menu-stat">
+            <span class="ms-k">PERSONAL BEST</span>
+            <span class="ms-v" id="menu-best">000000</span>
+            <span class="ms-n" id="menu-record-note">NO RECORD YET</span>
+          </div>
+          <div class="menu-stat">
+            <span class="ms-k">THREAT ROSTER</span>
+            <span class="ms-v small">STALKER · SPITTER</span>
+            <span class="ms-n">WARDEN PRIME — FINAL WAVE</span>
+          </div>
+        </div>
+        <footer class="menu-foot">3D MODELS BUILT IN BLENDER · RENDERED IN THREE.JS · PROCEDURAL AUDIO</footer>
+      </div>
+      <div class="menu-side" aria-hidden="true">
+        <div class="side-item"><i></i><span>01 / HOLD THE YARD</span></div>
+        <div class="side-item"><i></i><span>02 / BREAK THE SWARM</span></div>
+        <div class="side-item"><i></i><span>03 / KILL WARDEN PRIME</span></div>
+        <div class="side-coords">R-07 // 51.9N 004.2E</div>
+      </div>
+    </div>
+
+    <!-- ============================== PAUSE ============================== -->
+    <div id="screen-pause" class="screen overlay-screen hidden">
+      <div class="panel pause-panel">
+        <div class="panel-kicker">SIMULATION PAUSED</div>
+        <h2 class="panel-title">HOLD POSITION</h2>
+        <div class="panel-rule"></div>
+        <div class="pause-actions">
+          <button id="btn-resume" class="btn btn-primary compact" type="button">
+            <span class="btn-label">RESUME</span><span class="btn-key">ESC</span>
+          </button>
+          <button id="btn-restart" class="btn btn-ghost compact" type="button">RESTART RUN</button>
+          <button id="btn-abort" class="btn btn-ghost compact danger" type="button">ABORT TO MENU</button>
+        </div>
+        <div class="settings-grid">
+          <label class="setting">
+            <span class="set-k">MOUSE SENSITIVITY</span>
+            <input id="sens-range" type="range" min="0.2" max="3" step="0.05" value="1" />
+            <span class="set-v" id="sens-val">1.00</span>
+          </label>
+          <label class="setting">
+            <span class="set-k">MASTER VOLUME</span>
+            <input id="vol-range" type="range" min="0" max="100" step="1" value="80" />
+            <span class="set-v" id="vol-val">80%</span>
+          </label>
+        </div>
+        <div class="pause-note" id="pause-note">FALLBACK AIM ACTIVE — MOVE OVER THE ARENA, OR USE ARROW KEYS</div>
+      </div>
+    </div>
+
+    <!-- ============================== END ============================== -->
+    <div id="screen-end" class="screen overlay-screen hidden">
+      <div class="panel end-panel" id="end-panel">
+        <div class="panel-kicker" id="end-kicker">OPERATION COMPLETE // SECTOR 07</div>
+        <h2 class="panel-title" id="end-title">SECTOR HELD</h2>
+        <p class="end-sub" id="end-sub"></p>
+        <div class="end-score-wrap">
+          <span class="end-score-k">FINAL SCORE</span>
+          <span class="end-score" id="end-score">000000</span>
+          <span class="end-record" id="end-record">NEW PERSONAL BEST</span>
+        </div>
+        <div class="end-stats">
+          <div class="end-stat"><span class="es-k">KILLS</span><span class="es-v" id="end-kills">0</span></div>
+          <div class="end-stat"><span class="es-k">ACCURACY</span><span class="es-v" id="end-acc">0%</span></div>
+          <div class="end-stat"><span class="es-k">TIME</span><span class="es-v" id="end-time">00:00</span></div>
+          <div class="end-stat"><span class="es-k">BEST CHAIN</span><span class="es-v" id="end-chain">x1.00</span></div>
+          <div class="end-stat"><span class="es-k">WAVE</span><span class="es-v" id="end-wave">1 / 5</span></div>
+        </div>
+        <div class="end-actions">
+          <button id="btn-redeploy" class="btn btn-primary compact" type="button">
+            <span class="btn-label">REDEPLOY</span><span class="btn-key">ENTER</span>
+          </button>
+          <button id="btn-menu" class="btn btn-ghost compact" type="button">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
