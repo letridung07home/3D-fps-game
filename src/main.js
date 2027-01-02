@@ -1635,8 +1635,18 @@ function updateGame(dt) {
 
 let lastFrame = 0;
 let simFrozen = false;
+let fpsFrames = 0, fpsElapsed = 0, fpsLast = 0;
 function frame(nowMs) {
   requestAnimationFrame(frame);
+  if (!fpsLast) fpsLast = nowMs;
+  fpsFrames++;
+  fpsElapsed += Math.max(0, nowMs - fpsLast) / 1000;
+  fpsLast = nowMs;
+  if (fpsElapsed >= 0.5) {
+    setText(ui.fps, String(Math.round(fpsFrames / fpsElapsed)));
+    fpsFrames = 0;
+    fpsElapsed = 0;
+  }
   const now = nowMs / 1000;
   const dt = Math.min(0.05, Math.max(0.0001, now - lastFrame));
   lastFrame = now;
@@ -1876,7 +1886,7 @@ function requestLock() {
 function initUI() {
   const ids = {
     fxDamage: 'fx-damage', fxFlash: 'fx-flash', enemyLayer: 'enemy-layer', hud: 'hud',
-    hudWave: 'hud-wave', hudHostiles: 'hud-hostiles', bossBar: 'boss-bar', bossFill: 'boss-fill', bossState: 'boss-state',
+    hudWave: 'hud-wave', hudHostiles: 'hud-hostiles', fps: 'hud-fps', bossBar: 'boss-bar', bossFill: 'boss-fill', bossState: 'boss-state',
     hudScore: 'hud-score', hudChain: 'hud-chain', chainTimer: 'chain-timer', hudKills: 'hud-kills', radar: 'radar',
     shieldVal: 'hud-shield-val', shieldBar: 'hud-shield-bar', shieldRow: 'shield-row',
     healthVal: 'hud-health-val', healthBar: 'hud-health-bar', healthStatus: 'hud-health-status', vitals: 'vitals-card',
