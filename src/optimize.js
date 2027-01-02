@@ -5,12 +5,13 @@ import { findNode } from './utils.js';
 const ARENA_DYNAMIC_NODES = ['ReactorCore', 'ReactorRingA', 'ReactorRingB', 'ReactorBeam'];
 const ARENA_STRUCTURE_BRANCH = /^(ReactorBase|WallRoot_|Props$)/;
 // 7x7 cells of 16 m cover the full arena and the skyline outside it.
-const ARENA_CHUNK_MIN = -56;
+const ARENA_CHUNK_ORIGIN = -56;
 const ARENA_CHUNK_SIZE = 16;
 const ARENA_CHUNK_GRID = 7;
-// Small material groups stay as one mesh: extra draw calls cost more than they save.
-const ARENA_CHUNK_MIN_TRIS = 2500;
-// Shadow-only merged casters use this layer; the main camera only uses layer 0.
+// Material groups under 2,500 triangles stay as one mesh: extra draw calls cost more than they save.
+const ARENA_CHUNK_MIN_TRIANGLES = 2500;
+// Merged arena casters live only on this layer. The main camera renders layer 0,
+// and the sun shadow camera renders layers 0 and 1.
 export const ARENA_SHADOW_LAYER = 1;
 const ENEMY_ATTRIBUTES = ['position', 'normal', 'color', 'aSurface', 'aEmissive'];
 
@@ -79,12 +80,13 @@ function fallbackArenaShadows(root, dynamicSet) {
 
 function arenaChunkCell(x, z) {
   const max = ARENA_CHUNK_GRID - 1;
-  const ix = Math.min(max, Math.max(0, Math.floor((x - ARENA_CHUNK_MIN) / ARENA_CHUNK_SIZE)));
-  const iz = Math.min(max, Math.max(0, Math.floor((z - ARENA_CHUNK_MIN) / ARENA_CHUNK_SIZE)));
+  const ix = Math.min(max, Math.max(0, Math.floor((x - ARENA_CHUNK_ORIGIN) / ARENA_CHUNK_SIZE)));
+  const iz = Math.min(max, Math.max(0, Math.floor((z - ARENA_CHUNK_ORIGIN) / ARENA_CHUNK_SIZE)));
   return iz * ARENA_CHUNK_GRID + ix;
 }
 
 // Build a compact indexed geometry for the vertices used by one chunk.
+// The source comes from mergeGeometries, so its attributes are plain typed arrays.
 function buildChunkGeometry(source, vertexIndices) {
   const remap = new Map();
   const used = [];
@@ -107,26 +109,14 @@ function buildChunkGeometry(source, vertexIndices) {
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
 
   for (const [name, attr] of Object.entries(source.attributes)) {
-    const itemSize = attr.itemSize;
-    const dst = new Float32Array(used.length * itemSize);
-    if (attr.isInterleavedBufferAttribute) {
-      for (let i = 0; i < used.length; i++) {
-        const src = used[i];
-        const at = i * itemSize;
-        dst[at] = attr.getX(src);
-        if (itemSize > 1) dst[at + 1] = attr.getY(src);
-        if (itemSize > 2) dst[at + 2] = attr.getZ(src);
-        if (itemSize > 3) dst[at + 3] = attr.getW(src);
-      }
-    } else {
-      const src = attr.array;
-      for (let i = 0; i < used.length; i++) {
-        const from = used[i] * itemSize;
-        const to = i * itemSize;
-        for (let c = 0; c < itemSize; c++) dst[to + c] = src[from + c];
-      }
+    const { array: src, itemSize, normalized } = attr;
+    const dst = new src.constructor(used.length * itemSize);
+    for (let i = 0; i < used.length; i++) {
+      const from = used[i] * itemSize;
+      const to = i * itemSize;
+      for (let c = 0; c < itemSize; c++) dst[to + c] = src[from + c];
     }
-    geometry.setAttribute(name, new THREE.BufferAttribute(dst, itemSize, attr.normalized));
+    geometry.setAttribute(name, new THREE.BufferAttribute(dst, itemSize, normalized));
   }
   return geometry;
 }
@@ -228,7 +218,7 @@ export function optimizeArena(root, emissiveCaps) {
       break;
     }
     const bucketTris = countTriangles(geometry);
-    if (bucketTris < ARENA_CHUNK_MIN_TRIS) {
+    if (bucketTris < ARENA_CHUNK_MIN_TRIANGLES) {
       // Keep small groups whole. A casting group shares this geometry with its shadow proxy.
       merged.push({ material: bucket.material, cast: bucket.cast, ix: -1, iz: -1, geometry });
       if (bucket.cast) shadowProxies.push({ material: bucket.material, geometry });
@@ -251,7 +241,7 @@ export function optimizeArena(root, emissiveCaps) {
     fallbackArenaShadows(root, dynamicSet);
     return {
       sourceMeshes, sourceTriangles, staticMeshes: sourceMeshes, staticTriangles: sourceTriangles,
-      casters: sourceCasters, shadowProxies: 0, shadowTriangles: sourceShadowTriangles, merged: false,
+      casters: sourceCasters, shadowTriangles: sourceShadowTriangles, merged: false,
     };
   }
 
@@ -296,7 +286,7 @@ export function optimizeArena(root, emissiveCaps) {
 
   return {
     sourceMeshes, sourceTriangles, staticMeshes: merged.length, staticTriangles,
-    casters: shadowProxies.length, shadowProxies: shadowProxies.length, shadowTriangles, merged: true,
+    casters: shadowProxies.length, shadowTriangles, merged: true,
   };
 }
 

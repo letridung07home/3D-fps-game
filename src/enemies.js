@@ -6,7 +6,7 @@ import {
   clamp, damp, dampAngle, rand, TAU, dist2D, yawToDir, dirToYaw,
   findNode, cloneMaterials, easeOutCubic, smoothstep,
 } from './utils.js';
-import { armBakedMaterial, ARENA_SHADOW_LAYER } from './optimize.js';
+import { armBakedMaterial } from './optimize.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const WHITE = new THREE.Color(1, 1, 1);
@@ -100,8 +100,6 @@ export class Enemy {
       if (o.isMesh) {
         o.castShadow = o.userData.shadowCaster === true;
         o.receiveShadow = false;
-        // Also cast into the merged arena's shadow-only layer.
-        o.layers.enable(ARENA_SHADOW_LAYER);
       }
     });
     this.mats = cloneMaterials(this.root);

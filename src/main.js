@@ -243,8 +243,9 @@ function initWorld() {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.035;
   // Static shadow casters live on their own merged layer, so chunk culling does
-  // not split the shadow pass into many small draw calls.
-  if (arenaStats.merged) sun.shadow.camera.layers.set(ARENA_SHADOW_LAYER);
+  // not split the shadow pass into many small draw calls. Layer 0 stays enabled
+  // for the shadow camera so enemies and pickups keep casting without extra setup.
+  if (arenaStats.merged) sun.shadow.camera.layers.enable(ARENA_SHADOW_LAYER);
   scene.add(sun, sun.target);
   lights.sun = sun;
 
@@ -314,12 +315,7 @@ function initWorld() {
   };
   pickupTemplates = { health: ASSETS.health.scene, ammo: ASSETS.ammo.scene };
   for (const key of ['health', 'ammo']) {
-    pickupTemplates[key].traverse((o) => {
-      if (!o.isMesh) return;
-      o.castShadow = true;
-      o.receiveShadow = false;
-      if (arenaStats.merged) o.layers.enable(ARENA_SHADOW_LAYER);
-    });
+    pickupTemplates[key].traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
   }
   const weaponStats = {
     rifle: optimizeWeaponTemplate(ASSETS.rifle.scene, 'rifle'),
