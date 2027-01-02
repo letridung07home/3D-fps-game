@@ -129,7 +129,7 @@ Mouse look works in two modes. If pointer lock is allowed (normal desktop browse
 - **Chain multiplier** — kills within 5 seconds of each other raise the multiplier by ×0.15 per kill, up to ×3.00, and multiply kill score.
 - **Survival** — 50 shield (recharges after 4.2 seconds without damage) and 100 integrity. Med-gel restores +32 integrity; ammo cells restock both weapons. Enemies sometimes drop pickups, and two pickups are placed in the yard at the start of each run.
 - **Radar** — 21 m rotating scan showing the arena outline, obstacles, reactor, gates, pickups and hostiles.
-- **Records** — personal best score, sensitivity, volume and mute state are stored in `localStorage`.
+- **Records** — personal best score, sensitivity, volume, mute state and FPS limit are stored in `localStorage`.
 
 ## Built with Blender
 

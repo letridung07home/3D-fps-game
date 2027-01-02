@@ -51,7 +51,9 @@ const WAVES = [
   { title: 'WARDEN PRIME', sub: 'DESTROY THE REACTOR CORE', spawn: [['juggernaut', 1], ['spitter', 2], ['stalker', 4]], maxAlive: 6, interval: 1.6, boss: true },
 ];
 
-const settings = { sens: 1.0, vol: 0.8, muted: false };
+const FPS_SYNC = -1, FPS_UNCAPPED = 0;
+const FPS_LIMITS = [FPS_SYNC, FPS_UNCAPPED, 30, 60, 90, 120, 144, 165, 240];
+const settings = { sens: 1.0, vol: 0.8, muted: false, fpsLimit: FPS_SYNC };
 const input = {
   keys: new Set(), mouseDown: false, rightDown: false, fireBuffer: 0, jumpBuffer: 0, wheelCd: 0,
 };
@@ -105,6 +107,10 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1);
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
+function parseFpsLimit(value) {
+  const v = parseInt(value, 10);
+  return FPS_LIMITS.includes(v) ? v : FPS_SYNC;
+}
 function loadSettings() {
   try {
     const s = parseFloat(localStorage.getItem('voidline_sens'));
@@ -112,6 +118,7 @@ function loadSettings() {
     const v = parseFloat(localStorage.getItem('voidline_vol'));
     if (Number.isFinite(v)) settings.vol = clamp(v, 0, 1);
     settings.muted = localStorage.getItem('voidline_mute') === '1';
+    settings.fpsLimit = parseFpsLimit(localStorage.getItem('voidline_fps'));
   } catch (e) { /* storage unavailable */ }
 }
 function saveSettings() {
@@ -119,6 +126,7 @@ function saveSettings() {
     localStorage.setItem('voidline_sens', String(settings.sens));
     localStorage.setItem('voidline_vol', String(settings.vol));
     localStorage.setItem('voidline_mute', settings.muted ? '1' : '0');
+    localStorage.setItem('voidline_fps', String(settings.fpsLimit));
   } catch (e) { /* ignore */ }
 }
 function getBest() {
@@ -1643,11 +1651,24 @@ function updateGame(dt) {
   }
 }
 
-let lastFrame = 0;
+let lastFrame = 0, lastRenderMs = 0;
 let simFrozen = false;
 let fpsFrames = 0, fpsElapsed = 0, fpsLast = 0;
+const frameChannel = new MessageChannel();
+frameChannel.port1.onmessage = () => frame(performance.now());
+function scheduleNextFrame() {
+  const uncapped = settings.fpsLimit === FPS_UNCAPPED && game.state === 'playing' && !document.hidden;
+  if (uncapped) frameChannel.port2.postMessage(null);
+  else requestAnimationFrame(frame);
+}
 function frame(nowMs) {
-  requestAnimationFrame(frame);
+  scheduleNextFrame();
+  if (document.hidden) return;
+  if (settings.fpsLimit > 0) {
+    const capMs = 1000 / settings.fpsLimit;
+    if (lastRenderMs > 0 && nowMs - lastRenderMs < capMs - Math.min(1, capMs * 0.05)) return;
+  }
+  lastRenderMs = nowMs;
   if (!fpsLast) fpsLast = nowMs;
   fpsFrames++;
   fpsElapsed += Math.max(0, nowMs - fpsLast) / 1000;
@@ -1909,7 +1930,7 @@ function initUI() {
     screenMenu: 'screen-menu', btnDeploy: 'btn-deploy', btnHowto: 'btn-howto', manualCard: 'manual-card',
     menuBest: 'menu-best', menuRecordNote: 'menu-record-note',
     screenPause: 'screen-pause', btnResume: 'btn-resume', btnRestart: 'btn-restart', btnAbort: 'btn-abort',
-    sensRange: 'sens-range', sensVal: 'sens-val', volRange: 'vol-range', volVal: 'vol-val', pauseNote: 'pause-note',
+    sensRange: 'sens-range', sensVal: 'sens-val', volRange: 'vol-range', volVal: 'vol-val', fpsSelect: 'fps-select', pauseNote: 'pause-note',
     screenEnd: 'screen-end', endPanel: 'end-panel', endKicker: 'end-kicker', endTitle: 'end-title', endSub: 'end-sub',
     endScore: 'end-score', endKills: 'end-kills', endAcc: 'end-acc', endTime: 'end-time', endChain: 'end-chain',
     endWave: 'end-wave', endRecord: 'end-record', btnRedeploy: 'btn-redeploy', btnMenu: 'btn-menu',
@@ -1950,12 +1971,21 @@ function initUI() {
     });
   }
   if (ui.volVal) ui.volVal.textContent = Math.round(settings.vol * 100) + '%';
+  if (ui.fpsSelect) {
+    ui.fpsSelect.value = String(settings.fpsLimit);
+    ui.fpsSelect.addEventListener('change', () => {
+      settings.fpsLimit = parseFpsLimit(ui.fpsSelect.value);
+      lastRenderMs = 0;
+      fpsLast = 0; fpsFrames = 0; fpsElapsed = 0;
+      saveSettings();
+    });
+  }
 }
 
 function onKeyDown(e) {
   const code = e.code;
   const el = document.activeElement;
-  const onControl = !!el && (el.tagName === 'BUTTON' || el.tagName === 'INPUT');
+  const onControl = !!el && (el.tagName === 'BUTTON' || el.tagName === 'INPUT' || el.tagName === 'SELECT');
   // Keep native keyboard behavior for focused buttons and sliders (Enter, Space, arrows).
   if (!onControl && (code === 'Space' || code.startsWith('Arrow'))) e.preventDefault();
   if (code === 'KeyM' && !e.repeat) {
@@ -2098,6 +2128,7 @@ function exposeDebug() {
       recoil.pitch = 0; recoil.yaw = 0;
     },
     get mouseLocked() { return mouseLocked; },
+    get frameCount() { return frameNo; },
     freeze(v) { simFrozen = !!v; },
   };
 }
@@ -2133,7 +2164,7 @@ async function boot() {
   lastFrame = performance.now() / 1000;
   showMenu();
   exposeDebug();
-  requestAnimationFrame(frame);
+  scheduleNextFrame();
 }
 
 boot();
