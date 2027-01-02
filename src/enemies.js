@@ -6,6 +6,7 @@ import {
   clamp, damp, dampAngle, rand, TAU, dist2D, yawToDir, dirToYaw,
   findNode, cloneMaterials, easeOutCubic, smoothstep,
 } from './utils.js';
+import { armEnemyMaterial } from './optimize.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const WHITE = new THREE.Color(1, 1, 1);
@@ -97,12 +98,13 @@ export class Enemy {
     this.root.rotation.y = this.yaw;
     this.root.traverse((o) => {
       if (o.isMesh) {
-        o.castShadow = true;
+        o.castShadow = o.userData.shadowCaster === true;
         o.receiveShadow = false;
       }
     });
     this.mats = cloneMaterials(this.root);
     for (const m of this.mats) {
+      armEnemyMaterial(m);
       m.userData.baseEmissive = m.emissive ? m.emissive.clone() : new THREE.Color(0, 0, 0);
       m.userData.baseIntensity = m.emissiveIntensity ?? 1;
       m.userData.baseName = m.name || '';
@@ -694,31 +696,26 @@ export class Enemy {
     const flashK = clamp(this.hitFlashT / 0.09, 0, 1);
     const windupF = this.windup > 0 ? 1 - clamp(this.windup / 0.58, 0, 1) : 0;
     const atkK = this.bossAttack ? 0.35 : 0;
+    // One shared pulse drives the baked per-vertex emissive colours.
+    let pulse;
+    if (this.type === 'spitter') {
+      pulse = 1 + 0.22 * Math.sin(t * 5.0) + windupF * 1.15;
+    } else if (this.isBoss) {
+      pulse = 1 + 0.24 * Math.sin(t * 4.4 + this.phase * 0.25) + (this.enraged ? 0.4 : 0) + atkK;
+    } else {
+      pulse = 1 + 0.14 * Math.sin(t * 5.2 + this.phase);
+    }
     for (let i = 0; i < this.mats.length; i++) {
       const m = this.mats[i];
       const u = m.userData;
+      if (u.emissivePulse) u.emissivePulse.value = pulse;
       if (!u.baseEmissive) continue;
-      let intensity = u.baseIntensity;
-      const nm = u.baseName;
-      if (nm === 'SpitterMagenta') {
-        intensity = u.baseIntensity * (1 + 0.24 * Math.sin(t * 5.0) + windupF * 1.5);
-      } else if (nm === 'SpitterMagentaDim') {
-        intensity = u.baseIntensity * (1 + 0.2 * Math.sin(t * 5.0 + 1) + windupF * 0.8);
-      } else if (nm === 'BossCore') {
-        intensity = u.baseIntensity * (1 + 0.26 * Math.sin(t * 4.4) + (this.enraged ? 0.38 : 0) + atkK);
-      } else if (nm === 'BossHeat') {
-        intensity = u.baseIntensity * (1 + 0.22 * Math.sin(t * 3.8 + 1) + (this.enraged ? 0.5 : 0) + atkK * 0.8);
-      } else if (nm === 'BossVisor') {
-        intensity = u.baseIntensity * (1 + 0.18 * Math.sin(t * 6.0 + this.phase));
-      } else if (nm === 'EnemyRed') {
-        intensity = u.baseIntensity * (1 + 0.14 * Math.sin(t * 5.2 + this.phase));
-      }
       if (flashK > 0) {
         m.emissive.copy(u.baseEmissive).lerp(WHITE, flashK * 0.85);
-        m.emissiveIntensity = intensity + 4.2 * flashK;
+        m.emissiveIntensity = u.baseIntensity + 4.2 * flashK;
       } else {
         m.emissive.copy(u.baseEmissive);
-        m.emissiveIntensity = intensity;
+        m.emissiveIntensity = u.baseIntensity;
       }
     }
   }

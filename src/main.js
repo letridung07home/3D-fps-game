@@ -17,6 +17,7 @@ import { Particles, Tracers, Shockwaves, Flashes, makeFlareTexture, createSky, c
 import { AudioEngine } from './audio.js';
 import { WEAPON_DEFS, WeaponView } from './weapons.js';
 import { Enemy, ENEMY_DEFS } from './enemies.js';
+import { optimizeArena, optimizeEnemyTemplate } from './optimize.js';
 import {
   clamp, lerp, damp, rand, gauss, TAU, DEG, findNode, formatScore, formatTime, easeInOut,
 } from './utils.js';
@@ -187,28 +188,9 @@ function initWorld() {
   scene.environmentIntensity = 0.5;
   pmrem.dispose();
 
-  // arena model
+  // arena model: merge static pieces by material, keep reactor nodes separate
   const arenaScene = templates.arenaScene = ASSETS.arena.scene;
-  arenaScene.traverse((o) => {
-    if (!o.isMesh || !o.material) return;
-    o.receiveShadow = true;
-    o.castShadow = !/Skyline|FloorDecals/.test(o.name || '');
-    if (/Floor/.test(o.name || '')) o.castShadow = false;
-    const mats = Array.isArray(o.material) ? o.material : [o.material];
-    for (const m of mats) {
-      if (!m) continue;
-      // Blender emission strengths are tuned for Cycles; cap them for the realtime bloom pass.
-      const cap = ARENA_EMISSIVE_CAPS[m.name];
-      if (cap !== undefined && m.emissive) m.emissiveIntensity = cap;
-      if (m.name === 'BeamCyan' || m.name === 'HoloGlass') {
-        m.transparent = true;
-        m.depthWrite = false;
-        m.blending = THREE.AdditiveBlending;
-        m.side = THREE.DoubleSide;
-        m.opacity = m.name === 'BeamCyan' ? 0.22 : 0.16;
-      }
-    }
-  });
+  const arenaStats = optimizeArena(arenaScene, ARENA_EMISSIVE_CAPS);
   scene.add(arenaScene);
 
   // reactor animation nodes
@@ -299,7 +281,13 @@ function initWorld() {
   particles.setViewport(renderer.domElement.height);
 
   // ---- templates ----
-  templates.enemy = { stalker: ASSETS.stalker.scene, spitter: ASSETS.spitter.scene, juggernaut: ASSETS.juggernaut.scene };
+  templates.enemy = {};
+  const enemyStats = {};
+  for (const type of ['stalker', 'spitter', 'juggernaut']) {
+    enemyStats[type] = optimizeEnemyTemplate(ASSETS[type].scene, type);
+    templates.enemy[type] = ASSETS[type].scene;
+  }
+  game.renderStats = { arena: arenaStats, enemies: enemyStats };
   pickupTemplates = { health: ASSETS.health.scene, ammo: ASSETS.ammo.scene };
   for (const key of ['health', 'ammo']) {
     pickupTemplates[key].traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
@@ -2080,6 +2068,7 @@ function showFatal(msg) {
 function exposeDebug() {
   window.__VOIDLINE__ = {
     game, player, weapons, input, ARENA, audio, view, camera, scene, renderer, composer, lights, reactor, boltPool,
+    get renderStats() { return game.renderStats; },
     startRun, showMenu, pauseGame, resumeGame, finishRun, beginWave, waveCleared,
     spawnEnemy: createEnemyAt, spawnEnemyAtGate, spawnPickup, spawnBolt, damagePlayer, switchWeapon, startReload,
     forceActivate() { for (const e of game.enemies) if (e.state === 'spawning') e.spawnT = 0.0001; },

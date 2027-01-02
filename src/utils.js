@@ -73,26 +73,18 @@ export function findNode(root, base) {
 }
 export function cloneMaterials(root) {
   const mats = [];
-  const seen = new Set();
+  const cache = new Map();
+  const cloneOne = (m) => {
+    if (!m) return m;
+    if (cache.has(m.uuid)) return cache.get(m.uuid);
+    const c = m.clone();
+    cache.set(m.uuid, c);
+    mats.push(c);
+    return c;
+  };
   root.traverse((o) => {
-    if (!o.isMesh) return;
-    if (Array.isArray(o.material)) {
-      o.material = o.material.map((m) => {
-        const c = m.clone();
-        if (!seen.has(c.uuid)) {
-          seen.add(c.uuid);
-          mats.push(c);
-        }
-        return c;
-      });
-    } else if (o.material) {
-      const c = o.material.clone();
-      o.material = c;
-      if (!seen.has(c.uuid)) {
-        seen.add(c.uuid);
-        mats.push(c);
-      }
-    }
+    if (!o.isMesh || !o.material) return;
+    o.material = Array.isArray(o.material) ? o.material.map(cloneOne) : cloneOne(o.material);
   });
   return mats;
 }
