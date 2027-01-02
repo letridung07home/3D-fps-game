@@ -6,7 +6,7 @@ import {
   clamp, damp, dampAngle, rand, TAU, dist2D, yawToDir, dirToYaw,
   findNode, cloneMaterials, easeOutCubic, smoothstep,
 } from './utils.js';
-import { armEnemyMaterial } from './optimize.js';
+import { armBakedMaterial } from './optimize.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const WHITE = new THREE.Color(1, 1, 1);
@@ -104,7 +104,7 @@ export class Enemy {
     });
     this.mats = cloneMaterials(this.root);
     for (const m of this.mats) {
-      armEnemyMaterial(m);
+      armBakedMaterial(m);
       m.userData.baseEmissive = m.emissive ? m.emissive.clone() : new THREE.Color(0, 0, 0);
       m.userData.baseIntensity = m.emissiveIntensity ?? 1;
       m.userData.baseName = m.name || '';

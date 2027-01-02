@@ -181,24 +181,30 @@ export function optimizeArena(root, emissiveCaps) {
 // Enemy meshes: one vertex-coloured material per enemy type.
 // ---------------------------------------------------------------------------
 
-function makeEnemyMaterial(type) {
+function makeBakedMaterial(name, opts = {}) {
   const material = new THREE.MeshStandardMaterial({
-    name: 'EnemyConsolidated_' + type,
+    name,
     vertexColors: true,
     color: 0xffffff,
     metalness: 1.0,
     roughness: 1.0,
     emissive: 0x000000,
     emissiveIntensity: 1.0,
+    side: opts.side ?? THREE.DoubleSide,
   });
-  material.userData.voidlineEnemy = true;
-  material.userData.baseName = 'EnemyConsolidated';
+  material.userData.voidlineBaked = true;
+  material.userData.baseName = name;
+  armBakedMaterial(material);
   return material;
 }
 
-/** Attach the per-vertex surface/emissive shader to a cloned enemy material. */
-export function armEnemyMaterial(material) {
-  if (!material || !material.userData || !material.userData.voidlineEnemy) return;
+function makeEnemyMaterial(type) {
+  return makeBakedMaterial('EnemyConsolidated_' + type, { side: THREE.FrontSide });
+}
+
+/** Attach the per-vertex surface/emissive shader to a baked material or a clone of it. */
+export function armBakedMaterial(material) {
+  if (!material || !material.userData || !material.userData.voidlineBaked) return;
   const pulse = { value: 1 };
   material.userData.emissivePulse = pulse;
   material.onBeforeCompile = (shader) => {
@@ -227,10 +233,10 @@ export function armEnemyMaterial(material) {
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n\tmetalnessFactor = vSurface.y;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vEmissive * uEmissivePulse;');
   };
-  material.customProgramCacheKey = () => 'voidline-enemy-vertex-v1';
+  material.customProgramCacheKey = () => 'voidline-baked-vertex-v1';
 }
 
-function bakeEnemyGeometry(sourceGeometry, sourceMaterial, matrix) {
+function bakeMaterialGeometry(sourceGeometry, sourceMaterial, matrix) {
   const geometry = sourceGeometry.index ? sourceGeometry.toNonIndexed() : sourceGeometry.clone();
   if (matrix) geometry.applyMatrix4(matrix);
   for (const key of Object.keys(geometry.attributes)) {
@@ -332,7 +338,7 @@ export function optimizeEnemyTemplate(root, type) {
     const parts = [];
     for (const mesh of meshes) {
       const rel = new THREE.Matrix4().multiplyMatrices(parentInv, mesh.matrixWorld);
-      const geometry = bakeEnemyGeometry(mesh.geometry, mesh.material, rel);
+      const geometry = bakeMaterialGeometry(mesh.geometry, mesh.material, rel);
       const tris = countTriangles(geometry);
       if (shadowNodes.has(logicalNodeName(parent))) sourceShadowTriangles += tris;
       parts.push(geometry);
@@ -351,7 +357,7 @@ export function optimizeEnemyTemplate(root, type) {
 
   for (const mesh of soloMeshes) {
     const baseName = logicalNodeName(mesh);
-    const geometry = bakeEnemyGeometry(mesh.geometry, mesh.material, null);
+    const geometry = bakeMaterialGeometry(mesh.geometry, mesh.material, null);
     geometry.computeBoundingSphere();
     geometry.computeBoundingBox();
     if (shadowNodes.has(baseName)) sourceShadowTriangles += countTriangles(geometry);
@@ -379,4 +385,108 @@ export function optimizeEnemyTemplate(root, type) {
     sourceMeshes, sourceTriangles, optimizedMeshes, materials: materials.size,
     casters: sourceCasters, shadowTriangles: sourceShadowTriangles, merged: true,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Weapons and pickups: merge opaque primitives per animated node into one mesh.
+// ---------------------------------------------------------------------------
+
+function mergeOpaqueChildren(root, bakedMaterial, opts = {}) {
+  root.updateMatrixWorld(true);
+  const parents = new Set();
+  root.traverse((o) => {
+    if (o.isMesh && o.parent) parents.add(o.parent);
+  });
+
+  let sourceMeshes = 0;
+  let sourceTriangles = 0;
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry) return;
+    sourceMeshes += 1;
+    sourceTriangles += countTriangles(o.geometry);
+  });
+
+  const keptMaterials = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) if (m && m.transparent) keptMaterials.add(m);
+  });
+
+  const oldGeometries = [];
+  const oldMaterials = new Set();
+  let failed = false;
+
+  for (const parent of parents) {
+    const opaque = [];
+    for (const child of parent.children) {
+      if (!child.isMesh || child.children.length > 0) continue;
+      const mat = Array.isArray(child.material) ? null : child.material;
+      if (!mat || mat.transparent) continue;
+      opaque.push(child);
+    }
+    if (!opaque.length) continue;
+
+    parent.updateWorldMatrix(true, false);
+    const parentInv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
+    const parts = [];
+    for (const mesh of opaque) {
+      mesh.updateWorldMatrix(true, false);
+      const rel = new THREE.Matrix4().multiplyMatrices(parentInv, mesh.matrixWorld);
+      parts.push(bakeMaterialGeometry(mesh.geometry, mesh.material, rel));
+      oldMaterials.add(mesh.material);
+    }
+    const merged = mergeGeometries(parts, false);
+    for (const g of parts) g.dispose();
+    if (!merged) {
+      failed = true;
+      continue;
+    }
+    merged.computeBoundingSphere();
+    merged.computeBoundingBox();
+    const mergedMesh = new THREE.Mesh(merged, bakedMaterial);
+    mergedMesh.name = logicalNodeName(parent) + '_merged';
+    mergedMesh.castShadow = !!opts.castShadow;
+    mergedMesh.receiveShadow = false;
+    mergedMesh.frustumCulled = opts.frustumCulled ?? true;
+    for (const mesh of opaque) {
+      oldGeometries.push(mesh.geometry);
+      parent.remove(mesh);
+    }
+    parent.add(mergedMesh);
+  }
+
+  root.updateMatrixWorld(true);
+  for (const g of oldGeometries) g.dispose();
+  if (!failed) {
+    for (const m of oldMaterials) if (!keptMaterials.has(m)) m.dispose();
+  }
+
+  let optimizedMeshes = 0;
+  let optimizedTriangles = 0;
+  const materials = new Set();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    optimizedMeshes += 1;
+    if (o.geometry) optimizedTriangles += countTriangles(o.geometry);
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) if (m) materials.add(m);
+  });
+
+  return {
+    sourceMeshes, sourceTriangles, optimizedMeshes, optimizedTriangles,
+    materials: materials.size, merged: !failed,
+  };
+}
+
+/** Merge weapon primitives per animated node and bake material values into vertices. */
+export function optimizeWeaponTemplate(root, type) {
+  const material = makeBakedMaterial('WeaponBaked_' + type, { side: THREE.FrontSide });
+  return mergeOpaqueChildren(root, material, { castShadow: false, frustumCulled: false });
+}
+
+/** Merge all pickup primitives into one mesh with baked vertex colours and glow. */
+export function optimizePickupTemplate(root, type) {
+  const material = makeBakedMaterial('PickupBaked_' + type, { side: THREE.FrontSide });
+  return mergeOpaqueChildren(root, material, { castShadow: true, frustumCulled: true });
 }

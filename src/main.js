@@ -13,11 +13,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ARENA, resolveCircle, raycastWorld } from './arena.js';
-import { Particles, Tracers, Shockwaves, Flashes, makeFlareTexture, createSky, createAtmosphere } from './effects.js';
+import { Particles, Tracers, Shockwaves, Flashes, BoltBatch, makeFlareTexture, createSky, createAtmosphere } from './effects.js';
 import { AudioEngine } from './audio.js';
 import { WEAPON_DEFS, WeaponView } from './weapons.js';
 import { Enemy, ENEMY_DEFS } from './enemies.js';
-import { optimizeArena, optimizeEnemyTemplate } from './optimize.js';
+import { optimizeArena, optimizeEnemyTemplate, optimizeWeaponTemplate, optimizePickupTemplate } from './optimize.js';
 import {
   clamp, lerp, damp, rand, gauss, TAU, DEG, findNode, formatScore, formatTime, easeInOut,
 } from './utils.js';
@@ -88,7 +88,7 @@ let switchLock = 0;
 let renderer, scene, camera, composer, bloomPass, audio, view;
 let particles, tracers, shockwaves, flashes;
 let reactor = {}, lights = {}, templates = {}, pickupTemplates = {};
-let boltPool = [], boltGlowTex = null;
+let boltPool = [], boltGlowTex = null, boltBatch = null;
 let ambientT = 0, menuT = 0, frameNo = 0;
 let pixelRatio = 1, lowFx = false, prOverride = null;
 let lockHintShown = false;
@@ -101,7 +101,6 @@ const Q1 = new THREE.Quaternion();
 const E1 = new THREE.Euler();
 const SPH_BUFFER = [];
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
-const WHITE = new THREE.Color(1, 1, 1);
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -213,7 +212,7 @@ function initWorld() {
 
   // sky + atmosphere
   createSky(scene);
-  reactor.dust = createAtmosphere(scene, ARENA.towerLights).dust;
+  reactor.dust = createAtmosphere(scene, ARENA.towerLights);
 
   // ---- lights ----
   const hemi = new THREE.HemisphereLight(0x4d76b8, 0x0a0c14, 1.05);
@@ -287,11 +286,19 @@ function initWorld() {
     enemyStats[type] = optimizeEnemyTemplate(ASSETS[type].scene, type);
     templates.enemy[type] = ASSETS[type].scene;
   }
-  game.renderStats = { arena: arenaStats, enemies: enemyStats };
+  const pickupStats = {
+    health: optimizePickupTemplate(ASSETS.health.scene, 'health'),
+    ammo: optimizePickupTemplate(ASSETS.ammo.scene, 'ammo'),
+  };
   pickupTemplates = { health: ASSETS.health.scene, ammo: ASSETS.ammo.scene };
   for (const key of ['health', 'ammo']) {
     pickupTemplates[key].traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
   }
+  const weaponStats = {
+    rifle: optimizeWeaponTemplate(ASSETS.rifle.scene, 'rifle'),
+    shotgun: optimizeWeaponTemplate(ASSETS.shotgun.scene, 'shotgun'),
+  };
+  game.renderStats = { arena: arenaStats, enemies: enemyStats, weapons: weaponStats, pickups: pickupStats };
 
   // ---- audio ----
   audio = new AudioEngine();
@@ -323,25 +330,15 @@ function initBoltPool() {
   boltGlowTex = new THREE.CanvasTexture(c);
   boltGlowTex.colorSpace = THREE.SRGBColorSpace;
 
-  const coreGeo = new THREE.SphereGeometry(1, 14, 10);
+  boltPool = [];
   for (let i = 0; i < 24; i++) {
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    const core = new THREE.Mesh(coreGeo, coreMat);
-    const glowMat = new THREE.SpriteMaterial({
-      map: boltGlowTex, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, depthTest: true, toneMapped: false,
-    });
-    const glow = new THREE.Sprite(glowMat);
-    const group = new THREE.Group();
-    group.add(core);
-    group.add(glow);
-    group.visible = false;
-    scene.add(group);
     boltPool.push({
-      active: false, group, core, coreMat, glow, glowMat, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
       radius: 0.2, damage: 10, kind: 'spitter', color: 0xff4bdc, life: 0, trailT: 0,
     });
   }
+  boltBatch = new BoltBatch(scene, boltPool.length, boltGlowTex);
+  boltBatch.setProjection(renderer.domElement.height, camera.fov);
 }
 
 let ASSETS = null;
@@ -1405,13 +1402,6 @@ function spawnBolt(origin, dir, opts = {}) {
   b.color = opts.color ?? 0xff4bdc;
   b.life = 6;
   b.trailT = 0;
-  b.glowMat.color.set(b.color);
-  b.coreMat.color.set(b.color).lerp(WHITE, 0.62);
-  b.core.scale.setScalar(b.radius * 0.8);
-  b.glow.scale.setScalar(b.radius * 4.2);
-  b.glowMat.rotation = rand(0, TAU);
-  b.group.position.set(b.x, b.y, b.z);
-  b.group.visible = true;
   audio.playAt(b.kind === 'boss' ? 'bossShot' : 'spitterShot', origin.x, origin.z, player);
   particles.spawn(origin, {
     count: 5, colors: [b.color, 0xffffff], speed: 3, life: 0.22, size: 0.09, gravity: 0.5, drag: 2,
@@ -1425,14 +1415,13 @@ function impactBolt(b, x, y, z) {
   flashes.spawn(pos, b.color, 18, 8, 0.15);
   if (y < 0.35) shockwaves.spawn(new THREE.Vector3(x, 0.04, z), { color: b.color, startRadius: 0.12, maxRadius: 1.0, life: 0.32, opacity: 0.55 });
   b.active = false;
-  b.group.visible = false;
 }
 
 function updateBolts(dt) {
   for (const b of boltPool) {
     if (!b.active) continue;
     b.life -= dt;
-    if (b.life <= 0) { b.active = false; b.group.visible = false; continue; }
+    if (b.life <= 0) { b.active = false; continue; }
     const dx = b.vx * dt, dy = b.vy * dt, dz = b.vz * dt;
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-6) continue;
@@ -1460,10 +1449,6 @@ function updateBolts(dt) {
       impactBolt(b, clamp(b.x, -19.5, 19.5), Math.max(0.06, b.y), clamp(b.z, -19.5, 19.5));
       continue;
     }
-    b.group.position.set(b.x, b.y, b.z);
-    b.core.rotation.x += dt * 9;
-    b.core.rotation.y += dt * 7;
-    b.glowMat.rotation += dt * 1.8;
     b.trailT -= dt;
     if (b.trailT <= 0) {
       b.trailT = 0.03;
@@ -1473,10 +1458,15 @@ function updateBolts(dt) {
       });
     }
   }
+  if (boltBatch) {
+    boltBatch.setProjection(renderer.domElement.height, camera.fov);
+    boltBatch.sync(boltPool);
+  }
 }
 
 function clearBolts() {
-  for (const b of boltPool) { b.active = false; b.group.visible = false; }
+  for (const b of boltPool) b.active = false;
+  if (boltBatch) boltBatch.sync(boltPool);
 }
 
 // ---------------------------------------------------------------------------
