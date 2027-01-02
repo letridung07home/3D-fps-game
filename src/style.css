@@ -175,6 +175,8 @@ button { cursor: pointer; }
   animation: dotPulse 1.15s ease-in-out infinite;
 }
 @keyframes dotPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
+.fps-chip { border-left-color: rgba(110, 255, 180, 0.8); padding-right: 20px; }
+.fps-chip .chip-v { font-size: 16px; color: #d8ffe9; text-shadow: 0 0 14px rgba(110, 255, 180, 0.4); font-variant-numeric: tabular-nums; }
 
 /* score panel */
 .hud-tr { position: absolute; top: 24px; right: 28px; }
