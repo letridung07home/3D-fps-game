@@ -154,7 +154,8 @@ function initRenderer() {
   lowFx = q.has('lowfx');
   const prq = parseFloat(q.get('pr') || '');
   prOverride = Number.isFinite(prq) && prq > 0 ? clamp(prq, 0.2, 1.5) : null;
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
+  // MSAA lives on the composer's scene buffer. The canvas only receives a full-screen output pass.
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
   pixelRatio = prOverride ?? Math.min(window.devicePixelRatio || 1, lowFx ? 0.75 : 1.5);
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -253,7 +254,9 @@ function initWorld() {
   camera.add(fill);
   lights.fill = fill;
 
+  // Hidden until a shot fires; hidden lights are skipped by the renderer.
   const muzzle = new THREE.PointLight(0x8ff9ff, 0, 16, 2);
+  muzzle.visible = false;
   scene.add(muzzle);
   lights.muzzle = muzzle;
 
@@ -261,15 +264,17 @@ function initWorld() {
   composer = new EffectComposer(renderer);
   composer.setPixelRatio(pixelRatio);
   composer.setSize(window.innerWidth, window.innerHeight);
-  if (!lowFx) {
-    composer.renderTarget1.samples = 4;
-    composer.renderTarget2.samples = 4;
-  }
+  // OutputPass is last, so its needsSwap flag only picks the next frame's scene buffer.
+  // Leaving it off pins the scene to renderTarget2 every frame, so only that buffer
+  // needs MSAA; bloom's blur targets and the canvas stay single-sampled.
+  const outputPass = new OutputPass();
+  outputPass.needsSwap = false;
+  if (!lowFx) composer.renderTarget2.samples = 4;
   composer.addPass(new RenderPass(scene, camera));
   bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), lowFx ? 0.0 : 0.115, 0.28, 1.3);
   bloomPass.enabled = !lowFx;
   composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
+  composer.addPass(outputPass);
 
   // ---- FX ----
   particles = new Particles(scene, 1600);
@@ -1010,6 +1015,7 @@ function fireWeapon(w, def) {
   lights.muzzle.color.set(def.flashColor);
   lights.muzzle.position.set(muzzlePos.x + aimDir.x * 0.3, muzzlePos.y + aimDir.y * 0.3, muzzlePos.z + aimDir.z * 0.3);
   lights.muzzle.intensity = def.key === 'shotgun' ? 95 : 42;
+  lights.muzzle.visible = true;
   uiCache.weapon = null;
 }
 
@@ -1561,7 +1567,10 @@ function updateFx(dt) {
   }
   if (lights.muzzle && lights.muzzle.intensity > 0) {
     lights.muzzle.intensity *= Math.exp(-28 * dt);
-    if (lights.muzzle.intensity < 0.5) lights.muzzle.intensity = 0;
+    if (lights.muzzle.intensity < 0.5) {
+      lights.muzzle.intensity = 0;
+      lights.muzzle.visible = false;
+    }
   }
   if (game.whiteFlash > 0) game.whiteFlash = Math.max(0, game.whiteFlash - dt * 1.9);
   if (ui.fxFlash) ui.fxFlash.style.opacity = game.whiteFlash > 0.002 ? game.whiteFlash.toFixed(3) : '0';
@@ -1581,6 +1590,7 @@ function clearFx() {
   shockwaves.clear();
   flashes.clear();
   lights.muzzle.intensity = 0;
+  lights.muzzle.visible = false;
   game.damageFlash = 0;
   game.whiteFlash = 0;
   game.shake = 0;
