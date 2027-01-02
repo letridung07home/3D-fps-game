@@ -490,6 +490,8 @@ export class Flashes {
     this.cursor = 0;
     for (let i = 0; i < count; i++) {
       const light = new THREE.PointLight(0xffffff, 0, 18, 2);
+      // Hidden lights are skipped by the renderer, so idle slots add no shader cost.
+      light.visible = false;
       scene.add(light);
       this.items.push({ light, life: 0, maxLife: 0.2, intensity: 0, active: false });
     }
@@ -502,6 +504,7 @@ export class Flashes {
     it.light.color.set(color);
     it.light.distance = distance;
     it.light.intensity = intensity;
+    it.light.visible = true;
     it.intensity = intensity;
     it.life = life;
     it.maxLife = life;
@@ -515,6 +518,7 @@ export class Flashes {
       if (it.life <= 0) {
         it.active = false;
         it.light.intensity = 0;
+        it.light.visible = false;
         continue;
       }
       const k = it.life / it.maxLife;
@@ -523,7 +527,12 @@ export class Flashes {
   }
 
   clear() {
-    for (const it of this.items) { it.active = false; it.life = 0; it.light.intensity = 0; }
+    for (const it of this.items) {
+      it.active = false;
+      it.life = 0;
+      it.light.intensity = 0;
+      it.light.visible = false;
+    }
   }
 }
 
