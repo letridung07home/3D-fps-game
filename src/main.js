@@ -17,7 +17,10 @@ import { Particles, Tracers, Shockwaves, Flashes, BoltBatch, makeFlareTexture, c
 import { AudioEngine } from './audio.js';
 import { WEAPON_DEFS, WeaponView } from './weapons.js';
 import { Enemy, ENEMY_DEFS } from './enemies.js';
-import { optimizeArena, optimizeEnemyTemplate, optimizeWeaponTemplate, optimizePickupTemplate } from './optimize.js';
+import {
+  optimizeArena, optimizeEnemyTemplate, optimizeWeaponTemplate, optimizePickupTemplate, ARENA_SHADOW_LAYER,
+} from './optimize.js';
+import { ShadowCadence } from './shadowCadence.js';
 import {
   clamp, lerp, damp, rand, gauss, TAU, DEG, findNode, formatScore, formatTime, easeInOut,
 } from './utils.js';
@@ -172,6 +175,9 @@ function initRenderer() {
   renderer.toneMappingExposure = 1.08;
   renderer.shadowMap.enabled = !lowFx;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Shadows refresh on a 60 Hz timer from the frame loop, not on every render.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 }
 
 function initWorld() {
@@ -236,6 +242,9 @@ function initWorld() {
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 70;
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.035;
+  // Static shadow casters live on their own merged layer, so chunk culling does
+  // not split the shadow pass into many small draw calls.
+  if (arenaStats.merged) sun.shadow.camera.layers.set(ARENA_SHADOW_LAYER);
   scene.add(sun, sun.target);
   lights.sun = sun;
 
@@ -305,7 +314,12 @@ function initWorld() {
   };
   pickupTemplates = { health: ASSETS.health.scene, ammo: ASSETS.ammo.scene };
   for (const key of ['health', 'ammo']) {
-    pickupTemplates[key].traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+    pickupTemplates[key].traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = false;
+      if (arenaStats.merged) o.layers.enable(ARENA_SHADOW_LAYER);
+    });
   }
   const weaponStats = {
     rifle: optimizeWeaponTemplate(ASSETS.rifle.scene, 'rifle'),
@@ -1654,6 +1668,7 @@ function updateGame(dt) {
 let lastFrame = 0, lastRenderMs = 0;
 let simFrozen = false;
 let fpsFrames = 0, fpsElapsed = 0, fpsLast = 0;
+const shadowCadence = new ShadowCadence();
 const frameChannel = new MessageChannel();
 frameChannel.port1.onmessage = () => frame(performance.now());
 function scheduleNextFrame() {
@@ -1693,7 +1708,10 @@ function frame(nowMs) {
     }
   }
   if (audio) audio.update();
-  if (composer) composer.render();
+  if (composer) {
+    if (renderer.shadowMap.enabled && shadowCadence.step(dt * 1000)) renderer.shadowMap.needsUpdate = true;
+    composer.render();
+  }
 }
 
 function hideScreen(el) { if (el) el.classList.add('hidden'); }

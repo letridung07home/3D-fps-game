@@ -4,6 +4,14 @@ import { findNode } from './utils.js';
 
 const ARENA_DYNAMIC_NODES = ['ReactorCore', 'ReactorRingA', 'ReactorRingB', 'ReactorBeam'];
 const ARENA_STRUCTURE_BRANCH = /^(ReactorBase|WallRoot_|Props$)/;
+// 7x7 cells of 16 m cover the full arena and the skyline outside it.
+const ARENA_CHUNK_MIN = -56;
+const ARENA_CHUNK_SIZE = 16;
+const ARENA_CHUNK_GRID = 7;
+// Small material groups stay as one mesh: extra draw calls cost more than they save.
+const ARENA_CHUNK_MIN_TRIS = 2500;
+// Shadow-only merged casters use this layer; the main camera only uses layer 0.
+export const ARENA_SHADOW_LAYER = 1;
 const ENEMY_ATTRIBUTES = ['position', 'normal', 'color', 'aSurface', 'aEmissive'];
 
 // Only the main silhouette pieces cast shadows on enemies.
@@ -69,8 +77,97 @@ function fallbackArenaShadows(root, dynamicSet) {
   });
 }
 
+function arenaChunkCell(x, z) {
+  const max = ARENA_CHUNK_GRID - 1;
+  const ix = Math.min(max, Math.max(0, Math.floor((x - ARENA_CHUNK_MIN) / ARENA_CHUNK_SIZE)));
+  const iz = Math.min(max, Math.max(0, Math.floor((z - ARENA_CHUNK_MIN) / ARENA_CHUNK_SIZE)));
+  return iz * ARENA_CHUNK_GRID + ix;
+}
+
+// Build a compact indexed geometry for the vertices used by one chunk.
+function buildChunkGeometry(source, vertexIndices) {
+  const remap = new Map();
+  const used = [];
+  const local = new Array(vertexIndices.length);
+  for (let i = 0; i < vertexIndices.length; i++) {
+    const global = vertexIndices[i];
+    let index = remap.get(global);
+    if (index === undefined) {
+      index = used.length;
+      remap.set(global, index);
+      used.push(global);
+    }
+    local[i] = index;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  const IndexArray = used.length > 65535 ? Uint32Array : Uint16Array;
+  const indices = new IndexArray(local.length);
+  indices.set(local);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+
+  for (const [name, attr] of Object.entries(source.attributes)) {
+    const itemSize = attr.itemSize;
+    const dst = new Float32Array(used.length * itemSize);
+    if (attr.isInterleavedBufferAttribute) {
+      for (let i = 0; i < used.length; i++) {
+        const src = used[i];
+        const at = i * itemSize;
+        dst[at] = attr.getX(src);
+        if (itemSize > 1) dst[at + 1] = attr.getY(src);
+        if (itemSize > 2) dst[at + 2] = attr.getZ(src);
+        if (itemSize > 3) dst[at + 3] = attr.getW(src);
+      }
+    } else {
+      const src = attr.array;
+      for (let i = 0; i < used.length; i++) {
+        const from = used[i] * itemSize;
+        const to = i * itemSize;
+        for (let c = 0; c < itemSize; c++) dst[to + c] = src[from + c];
+      }
+    }
+    geometry.setAttribute(name, new THREE.BufferAttribute(dst, itemSize, attr.normalized));
+  }
+  return geometry;
+}
+
+// Split one merged material geometry into grid cells by triangle centre.
+function splitGeometryIntoChunks(geometry, material, cast, out) {
+  const pos = geometry.attributes.position;
+  if (!pos) return 0;
+  const index = geometry.index ? geometry.index.array : null;
+  const count = index ? index.length : pos.count;
+  const cells = new Map();
+  for (let i = 0; i + 2 < count; i += 3) {
+    const a = index ? index[i] : i;
+    const b = index ? index[i + 1] : i + 1;
+    const c = index ? index[i + 2] : i + 2;
+    const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+    const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
+    const cell = arenaChunkCell(cx, cz);
+    let list = cells.get(cell);
+    if (!list) {
+      list = [];
+      cells.set(cell, list);
+    }
+    list.push(a, b, c);
+  }
+  for (const [cell, vertexIndices] of cells) {
+    out.push({
+      material,
+      cast,
+      ix: cell % ARENA_CHUNK_GRID,
+      iz: Math.floor(cell / ARENA_CHUNK_GRID),
+      geometry: buildChunkGeometry(geometry, vertexIndices),
+    });
+  }
+  return cells.size;
+}
+
 /**
- * Merge every static arena mesh into one mesh per material. Animated reactor parts
+ * Merge static arena geometry into spatial chunks: one mesh per material, shadow
+ * role and 16 m grid cell, so chunks outside the camera view can be skipped.
+ * Small material groups stay whole to limit draw calls. Animated reactor parts
  * stay separate. Only opaque structural pieces cast shadows.
  */
 export function optimizeArena(root, emissiveCaps) {
@@ -121,6 +218,7 @@ export function optimizeArena(root, emissiveCaps) {
   });
 
   const merged = [];
+  const shadowProxies = [];
   let failed = false;
   for (const bucket of buckets.values()) {
     const geometry = mergeGeometries(bucket.geometries, false);
@@ -129,37 +227,62 @@ export function optimizeArena(root, emissiveCaps) {
       failed = true;
       break;
     }
-    merged.push({ material: bucket.material, cast: bucket.cast, geometry });
+    const bucketTris = countTriangles(geometry);
+    if (bucketTris < ARENA_CHUNK_MIN_TRIS) {
+      // Keep small groups whole. A casting group shares this geometry with its shadow proxy.
+      merged.push({ material: bucket.material, cast: bucket.cast, ix: -1, iz: -1, geometry });
+      if (bucket.cast) shadowProxies.push({ material: bucket.material, geometry });
+      continue;
+    }
+    const chunkCount = splitGeometryIntoChunks(geometry, bucket.material, bucket.cast, merged);
+    if (chunkCount === 0) {
+      geometry.dispose();
+      failed = true;
+      break;
+    }
+    // Keep one arena-wide copy per casting material for the shadow-only layer.
+    if (bucket.cast) shadowProxies.push({ material: bucket.material, geometry });
+    else geometry.dispose();
   }
 
   if (failed) {
     for (const m of merged) m.geometry.dispose();
+    for (const p of shadowProxies) p.geometry.dispose();
     fallbackArenaShadows(root, dynamicSet);
     return {
       sourceMeshes, sourceTriangles, staticMeshes: sourceMeshes, staticTriangles: sourceTriangles,
-      casters: sourceCasters, shadowTriangles: sourceShadowTriangles, merged: false,
+      casters: sourceCasters, shadowProxies: 0, shadowTriangles: sourceShadowTriangles, merged: false,
     };
   }
 
   const staticGroup = new THREE.Group();
   staticGroup.name = 'ArenaStaticMerged';
   let staticTriangles = 0;
-  let shadowTriangles = 0;
-  let casters = 0;
   for (const m of merged) {
     m.geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(m.geometry, m.material);
-    mesh.name = 'Arena_' + (m.material.name || 'mat') + (m.cast ? '_cast' : '_nocast');
-    mesh.castShadow = m.cast;
+    const cell = m.ix < 0 ? '' : '_' + m.ix + '_' + m.iz;
+    mesh.name = 'Arena_' + (m.material.name || 'mat') + (m.cast ? '_cast' : '_nocast') + cell;
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     staticGroup.add(mesh);
-    const tris = countTriangles(m.geometry);
-    staticTriangles += tris;
-    if (m.cast) {
-      casters += 1;
-      shadowTriangles += tris;
-    }
+    staticTriangles += countTriangles(m.geometry);
+  }
+
+  const shadowGroup = new THREE.Group();
+  shadowGroup.name = 'ArenaShadowCasters';
+  let shadowTriangles = 0;
+  for (const p of shadowProxies) {
+    p.geometry.computeBoundingSphere();
+    const mesh = new THREE.Mesh(p.geometry, p.material);
+    mesh.name = 'ArenaShadow_' + (p.material.name || 'mat');
+    mesh.castShadow = true;
+    mesh.receiveShadow = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.layers.set(ARENA_SHADOW_LAYER);
+    shadowGroup.add(mesh);
+    shadowTriangles += countTriangles(p.geometry);
   }
 
   // Remove every root branch that holds only static meshes. Keep dynamic reactor nodes.
@@ -168,12 +291,12 @@ export function optimizeArena(root, emissiveCaps) {
     child.traverse((o) => { if (dynamicSet.has(o)) hasDynamic = true; });
     if (!hasDynamic) root.remove(child);
   }
-  root.add(staticGroup);
+  root.add(staticGroup, shadowGroup);
   root.updateMatrixWorld(true);
 
   return {
     sourceMeshes, sourceTriangles, staticMeshes: merged.length, staticTriangles,
-    casters, shadowTriangles, merged: true,
+    casters: shadowProxies.length, shadowProxies: shadowProxies.length, shadowTriangles, merged: true,
   };
 }
 
