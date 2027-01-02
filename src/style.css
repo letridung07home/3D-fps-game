@@ -1185,4 +1185,88 @@ input[type='range']::-moz-range-thumb {
 @media (max-width: 1240px) {
   #boss-bar:not(.hidden) ~ #hud-announce { top: max(29%, 196px); }
 }
+@media (max-width: 440px) {
+  /* compact HUD so chips and the score panel, and both bottom cards, stay apart */
+  .hud-tl { top: 10px; left: 12px; gap: 5px; }
+  .hud-tr { top: 10px; right: 12px; }
+  .chip { padding: 5px 11px 5px 8px; gap: 6px; }
+  .chip-k { font-size: 8px; letter-spacing: 0.16em; }
+  .chip-v { font-size: 15px; }
+  .chip-t { font-size: 11px; }
+  .hostile-chip, .fps-chip { padding-right: 13px; }
+  .hostile-chip .dot { width: 5px; height: 5px; }
+  .fps-chip .chip-v { font-size: 13px; }
+  .score-panel { min-width: 0; width: 150px; padding: 8px 9px 8px 11px; }
+  .score-row { gap: 6px; }
+  .lbl { font-size: 7.5px; letter-spacing: 0.16em; }
+  .score-val { font-size: 18px; letter-spacing: 0.02em; }
+  .stat-row { gap: 6px; margin-top: 4px; }
+  .chain-val { font-size: 12px; }
+  .chain-bar { display: none; }
+  .stat-val { font-size: 13px; }
+  .hud-bl { left: 12px; bottom: 12px; }
+  .hud-br { right: 12px; bottom: 12px; gap: 6px; }
+  .vitals-card, .ammo-card { width: min(142px, calc(50vw - 18px)); }
+  .vitals-card { padding: 8px 9px 8px 9px; }
+  .vital-row + .vital-row { margin-top: 6px; }
+  .vital-head { margin-bottom: 3px; }
+  .vital-name { font-size: 8px; letter-spacing: 0.16em; }
+  .vital-name.small { font-size: 7px; letter-spacing: 0.12em; }
+  .vital-val { font-size: 15px; }
+  .vital-val.big { font-size: 24px; }
+  .bar-track { height: 5px; }
+  .shield-track { height: 4px; }
+  .health-track { height: 7px; }
+  .vital-foot { margin-top: 4px; }
+  .status { font-size: 8px; letter-spacing: 0.14em; }
+  .ammo-card { padding: 8px 9px 8px 10px; }
+  .ammo-head { gap: 1px; }
+  .ammo-tag { font-size: 9px; letter-spacing: 0.16em; }
+  .ammo-name { font-size: 8px; letter-spacing: 0.08em; }
+  .ammo-main { gap: 5px; margin-top: 1px; }
+  .ammo-mag { font-size: 30px; }
+  .ammo-reserve { font-size: 17px; }
+  .reload-track { margin-top: 4px; }
+  .reload-text { margin-top: 4px; font-size: 8px; letter-spacing: 0.16em; }
+  .weapon-slots { gap: 5px; }
+  .slot { padding: 5px 7px 5px 6px; gap: 5px; }
+  .slot-key { width: 17px; height: 17px; font-size: 9px; }
+  .slot-ammo { margin-left: 0; font-size: 10.5px; }
+}
+@media (max-width: 340px) {
+  .hud-tl { top: 8px; left: 10px; gap: 4px; }
+  .hud-tr { top: 8px; right: 10px; }
+  .chip { padding: 4px 9px 4px 7px; gap: 5px; }
+  .chip-k { font-size: 7px; letter-spacing: 0.12em; }
+  .chip-v { font-size: 13px; }
+  .chip-t { font-size: 10px; }
+  .hostile-chip, .fps-chip { padding-right: 10px; }
+  .score-panel { width: 136px; padding: 7px 7px 7px 9px; }
+  .score-row { gap: 4px; }
+  .lbl { font-size: 6.5px; letter-spacing: 0.12em; }
+  .score-val { font-size: 16px; }
+  .stat-row { gap: 4px; margin-top: 3px; }
+  .chain-val { font-size: 11px; }
+  .stat-val { font-size: 12px; }
+  .hud-bl { left: 10px; bottom: 10px; }
+  .hud-br { right: 10px; bottom: 10px; gap: 5px; }
+  .vitals-card, .ammo-card { width: min(142px, calc(50vw - 15px)); }
+  .vitals-card { padding: 7px 7px 7px 7px; }
+  .vital-row + .vital-row { margin-top: 5px; }
+  .vital-name { font-size: 7px; letter-spacing: 0.1em; }
+  .vital-name.small { font-size: 6.5px; letter-spacing: 0.08em; }
+  .vital-val { font-size: 13px; }
+  .vital-val.big { font-size: 20px; }
+  .status { font-size: 7px; letter-spacing: 0.08em; }
+  .ammo-card { padding: 7px 7px 7px 8px; }
+  .ammo-tag { font-size: 7.5px; letter-spacing: 0.1em; }
+  .ammo-name { font-size: 7px; letter-spacing: 0.04em; }
+  .ammo-main { gap: 4px; }
+  .ammo-mag { font-size: 26px; }
+  .ammo-reserve { font-size: 15px; }
+  .reload-text { font-size: 7.5px; letter-spacing: 0.12em; }
+  .slot { padding: 4px 6px 4px 5px; gap: 4px; }
+  .slot-key { width: 15px; height: 15px; font-size: 8px; }
+  .slot-ammo { font-size: 9.5px; }
+}
 
